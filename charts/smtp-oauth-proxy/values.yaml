@@ -1,0 +1,71 @@
+replicaCount: 1
+
+image:
+  repository: smtp-oauth-proxy
+  tag: latest
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 587
+
+smtp:
+  # Bos birakin ("") -- tum arayuzlerde dinler. "0.0.0.0" KULLANMAYIN: proxy
+  # Windows'ta bunu desteklemiyor (bkz. proje README'si); Linux container'da
+  # calisir ama tutarlilik icin proxy her yerde bos deger bekliyor.
+  listenHost: ""
+  listenPort: 587
+
+# Entra ID app registration + Exchange Online Application Access Policy
+# kurulumu icin proje README'sindeki "M365 tarafinda kurulum" bolumune bakin.
+graph:
+  tenantId: ""
+  clientId: ""
+  senderUpn: ""
+  # Sadece dev/test: dogrudan deger verirseniz chart bundan bir Secret
+  # olusturur (acik metin Helm release values'inda kalir). Production'da
+  # existingSecretName kullanin.
+  clientSecret: ""
+  existingSecretName: ""
+  existingSecretKey: "client-secret"
+
+# TLS sertifikasi: production'da existingSecretName ile cert-manager vb.
+# tarafindan yonetilen bir kubernetes.io/tls Secret'ini referans verin.
+# Bos birakilirsa chart kendinden imzali bir sertifika uretir (sadece
+# dev/test icin yeterli gucte) ve upgrade'ler arasinda ayni sertifikayi
+# korur (mevcut Secret'i "lookup" ile okuyup yeniden kullanir).
+tls:
+  existingSecretName: ""
+  selfSigned:
+    commonName: "smtp-oauth-proxy"
+    validityDays: 365
+
+# Yerel SMTP AUTH kullanicilari (M365 hesaplariyla ilgisi yoktur). Container
+# baslarken SMTP_USERS_JSON'daki acik metin parolalar generate_users.py
+# tarafindan hash'lenip users.yaml'a yazilir -- elle dosya olusturmaya
+# gerek yoktur.
+users:
+  existingSecretName: ""
+  existingSecretKey: "users.json"
+  # Sadece dev/test: helm install --set-json 'users.inline={"app1":"parola123"}'
+  # Production'da existingSecretName kullanin (acik metin parola Helm
+  # release values'inda kalmasin).
+  inline: {}
+
+resources: {}
+
+podAnnotations: {}
+
+podSecurityContext:
+  fsGroup: 10001
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

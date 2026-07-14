@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "smtp-oauth-proxy.fullname" . }}
+  labels:
+    {{- include "smtp-oauth-proxy.labels" . | nindent 4 }}
+data:
+  GRAPH_TENANT_ID: {{ required "graph.tenantId is required (Directory tenant ID)" .Values.graph.tenantId | quote }}
+  GRAPH_CLIENT_ID: {{ required "graph.clientId is required (Entra app registration's Application client ID)" .Values.graph.clientId | quote }}
+  GRAPH_SENDER_UPN: {{ required "graph.senderUpn is required (the one mailbox this app is allowed to send as)" .Values.graph.senderUpn | quote }}
+  SMTP_LISTEN_HOST: {{ .Values.smtp.listenHost | quote }}
+  SMTP_LISTEN_PORT: {{ .Values.smtp.listenPort | quote }}

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: smtp-oauth-proxy
+description: SMTP AUTH front end that relays mail through Microsoft 365 via Graph API app-only OAuth2
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
