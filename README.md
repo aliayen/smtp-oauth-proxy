@@ -41,6 +41,25 @@ copy users.example.yaml users.yaml   # yerel SMTP kullanıcılarını tanımlay�
 python -m smtp_oauth_proxy.main
 ```
 
+`SMTP_TLS_CERT_PATH`/`SMTP_TLS_KEY_PATH` için gerçek bir sertifika yoksa,
+yerel testte kendinden imzalı bir tane üretebilirsiniz:
+
+```bash
+openssl req -x509 -newkey rsa:2048 -keyout certs/server.key -out certs/server.crt -days 365 -nodes -subj "/CN=localhost"
+```
+
+## Test
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+Testler yerel SMTP AUTH doğrulamasını (`tests/test_auth.py`) ve gerçek bir
+STARTTLS bağlantısı üzerinden tüm SMTP akışını -- kimliksiz `MAIL FROM`
+reddi, yanlış parola reddi, doğru kimlik bilgileriyle Graph client'a relay --
+uçtan uca doğrular (`tests/test_server.py`, Graph API çağrısı mock'lanır).
+
 ## Durum
 
 Bu bir **prototip**tir, henüz production'a hazır değildir. Eksikler / sonraki adımlar:
@@ -49,4 +68,7 @@ Bu bir **prototip**tir, henüz production'a hazır değildir. Eksikler / sonraki
 - [ ] Kalıcı retry/kuyruk (Graph çağrısı anlık başarısız olursa)
 - [ ] Yapılandırılabilir log/gözlemlenebilirlik
 - [ ] Systemd/Windows servis olarak çalıştırma dokümantasyonu
-- [ ] Testler (auth ve MIME dönüşümü için)
+- [x] Testler (auth ve SMTP akışı için)
+- [ ] Gerçek bir Entra ID app registration ile uçtan uca doğrulama (bu
+      prototip Graph gönderim adımını henüz gerçek bir tenant'a karşı
+      test etmedi)
