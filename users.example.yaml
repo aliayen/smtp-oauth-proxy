@@ -1,0 +1,9 @@
+# Yerel SMTP AUTH kullanıcıları. Bunlar M365 hesapları DEĞİLDİR; sadece bu
+# proxy'ye SMTP üzerinden bağlanacak dahili uygulamalar için kimlik
+# bilgileridir. Gerçek kullanıcı listenizi users.yaml'a yazın (gitignore'lu).
+#
+# Hash üretmek için:
+#   python -m smtp_oauth_proxy.auth
+users:
+  app1:
+    password_hash: "$argon2id$v=19$m=65536,t=3,p=4$REPLACE_ME_WITH_REAL_HASH"
