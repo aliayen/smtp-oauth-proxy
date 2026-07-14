@@ -1,0 +1,52 @@
+# smtp-oauth-proxy
+
+Küçük bir prototip: dahili uygulamalardan gelen standart, kimlik doğrulamalı SMTP
+bağlantılarını kabul eder; mesajları Microsoft 365 kutusundan **Microsoft Graph API**
+üzerinden (app-only OAuth2 / client credentials) relay eder.
+
+M365, SMTP AUTH için Basic Auth'u kabul etmiyor (sadece OAuth2/XOAUTH2). Bu proxy,
+sadece SMTP protokolünü konuşabilen uygulamalar ile M365'in OAuth zorunluluğu
+arasındaki köprüyü kurar.
+
+## Mimari
+
+```
+[App] --SMTP AUTH LOGIN/PLAIN + STARTTLS--> [Bu proxy] --Graph API (OAuth2 client credentials)--> [M365]
+```
+
+1. Proxy, yerel bir kullanıcı/parola listesine göre gelen SMTP AUTH'u doğrular
+   (bu kimlik bilgilerinin M365 ile hiçbir ilgisi yoktur).
+2. Kabul edilen mesajın ham MIME içeriği, Microsoft Graph API'ye iki çağrı ile iletilir:
+   - `POST /users/{sender}/messages` (`Content-Type: text/plain`, gövde = ham MIME) → taslak oluşturur
+   - `POST /users/{sender}/messages/{id}/send` → gönderir
+3. Graph'a erişim, **app-only (client credentials) OAuth2** akışı ile alınan token
+   üzerinden yapılır (kullanıcı context'i yok).
+
+## Güvenlik notu (önemli)
+
+Entra ID'de bu uygulamaya `Mail.Send` **Application** izni verildiğinde, varsayılan
+olarak tenant'taki **her mailbox adına** gönderim yapabilir hale gelir. Bunu mutlaka
+`New-ApplicationAccessPolicy` (Exchange Online PowerShell) ile sadece gönderen
+adresine (`GRAPH_SENDER_UPN`) kısıtlayın. Aksi halde bu proxy ele geçirilirse
+saldırgan tenant'taki herhangi bir kullanıcı adına e-posta gönderebilir.
+
+## Kurulum (prototip / geliştirme)
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate   # Windows
+pip install -r requirements.txt
+copy .env.example .env   # değerleri doldurun
+copy users.example.yaml users.yaml   # yerel SMTP kullanıcılarını tanımlayın
+python -m smtp_oauth_proxy.main
+```
+
+## Durum
+
+Bu bir **prototip**tir, henüz production'a hazır değildir. Eksikler / sonraki adımlar:
+
+- [ ] Certificate tabanlı client auth (secret yerine)
+- [ ] Kalıcı retry/kuyruk (Graph çağrısı anlık başarısız olursa)
+- [ ] Yapılandırılabilir log/gözlemlenebilirlik
+- [ ] Systemd/Windows servis olarak çalıştırma dokümantasyonu
+- [ ] Testler (auth ve MIME dönüşümü için)
