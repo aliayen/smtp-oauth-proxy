@@ -1,0 +1,15 @@
+.git/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.env.example
+users.yaml
+users.example.yaml
+certs/
+tests/
+charts/
+README.md
+requirements-dev.txt
