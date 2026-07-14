@@ -16,11 +16,21 @@ arasındaki köprüyü kurar.
 
 1. Proxy, yerel bir kullanıcı/parola listesine göre gelen SMTP AUTH'u doğrular
    (bu kimlik bilgilerinin M365 ile hiçbir ilgisi yoktur).
-2. Kabul edilen mesajın ham MIME içeriği, Microsoft Graph API'ye iki çağrı ile iletilir:
-   - `POST /users/{sender}/messages` (`Content-Type: text/plain`, gövde = ham MIME) → taslak oluşturur
-   - `POST /users/{sender}/messages/{id}/send` → gönderir
+2. Kabul edilen mesajın ham MIME içeriği Python'ın `email` modülüyle parse edilip
+   Graph'ın `sendMail` JSON şemasına (`subject`, alıcılar, gövde, ekler) çevrilir ve
+   `POST /users/{sender}/sendMail` ile tek çağrıda gönderilir.
 3. Graph'a erişim, **app-only (client credentials) OAuth2** akışı ile alınan token
    üzerinden yapılır (kullanıcı context'i yok).
+
+   **Neden ham MIME'ı doğrudan Graph'a iletmiyoruz:** İlk denemede ham MIME'ı
+   `POST /users/{sender}/messages` ile taslak olarak oluşturup sonra `/send`
+   ile göndermeyi denedik -- daha az kod, MIME'ı hiç parse etmeden. Ama bu iki
+   adımlı yöntem `Mail.ReadWrite` iznini gerektiriyor; halbuki bu proxy'ye
+   sadece `Mail.Send` verilmiş (kasıtlı olarak: proxy sadece gönderebilsin,
+   kısıtlanmış mailbox'taki mevcut postayı okuyup/silemesin). `sendMail`
+   action'ı sadece `Mail.Send` gerektirdiği için, ham MIME'ı parse edip
+   `sendMail`'e uygun JSON'a çevirmek gerekti -- daha fazla kod karşılığında
+   daha az yetki.
 
 ## Güvenlik notu (önemli)
 

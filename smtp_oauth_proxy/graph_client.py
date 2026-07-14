@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
+from email import message_from_bytes
+from email.message import EmailMessage
+from email.policy import default as email_default_policy
+from email.utils import getaddresses
 
 import httpx
 import msal
@@ -16,6 +21,65 @@ GRAPH_SCOPE = ["https://graph.microsoft.com/.default"]
 
 class GraphSendError(RuntimeError):
     """Raised when Graph API rejects the token request or the message."""
+
+
+def _address_list(header_value: str | None) -> list[dict]:
+    if not header_value:
+        return []
+    return [
+        {"emailAddress": {"address": address}}
+        for _, address in getaddresses([header_value])
+        if address
+    ]
+
+
+def build_graph_message(raw_mime: bytes) -> dict:
+    """Parse a raw RFC 822 message into Graph's sendMail JSON message schema.
+
+    Graph's raw-MIME message creation endpoint (POST /users/{id}/messages)
+    requires Mail.ReadWrite; the sendMail action only requires the narrower
+    Mail.Send, which is all this app is granted (least privilege: it can
+    send but never read/modify/delete mail in the restricted mailbox). That
+    trade-off is why the message has to be parsed here instead of forwarded
+    as-is.
+
+    The MIME From header is intentionally ignored: the sender is always
+    GRAPH_SENDER_UPN (enforced by the /users/{upn}/sendMail URL itself and
+    by the Exchange Application Access Policy), regardless of what the
+    submitting app put in the message.
+    """
+    parsed: EmailMessage = message_from_bytes(raw_mime, policy=email_default_policy)
+
+    body_part = parsed.get_body(preferencelist=("html", "plain"))
+    if body_part is not None:
+        content = body_part.get_content()
+        content_type = "HTML" if body_part.get_content_type() == "text/html" else "Text"
+    else:
+        content, content_type = "", "Text"
+
+    attachments = []
+    for part in parsed.iter_attachments():
+        payload = part.get_content()
+        if isinstance(payload, str):
+            payload = payload.encode("utf-8")
+        attachments.append(
+            {
+                "@odata.type": "#microsoft.graph.fileAttachment",
+                "name": part.get_filename() or "attachment",
+                "contentBytes": base64.b64encode(payload).decode("ascii"),
+            }
+        )
+
+    message: dict = {
+        "subject": parsed.get("Subject", ""),
+        "body": {"contentType": content_type, "content": content},
+        "toRecipients": _address_list(parsed.get("To")),
+        "ccRecipients": _address_list(parsed.get("Cc")),
+        "bccRecipients": _address_list(parsed.get("Bcc")),
+    }
+    if attachments:
+        message["attachments"] = attachments
+    return message
 
 
 class GraphMailClient:
@@ -54,29 +118,17 @@ class GraphMailClient:
 
     async def send_mime(self, raw_mime: bytes) -> None:
         token = await asyncio.to_thread(self._acquire_token)
-        headers = {"Authorization": f"Bearer {token}"}
+        message = build_graph_message(raw_mime)
 
         async with httpx.AsyncClient(base_url=GRAPH_BASE, timeout=30.0) as client:
-            create_resp = await client.post(
-                f"/users/{self._sender_upn}/messages",
-                headers={**headers, "Content-Type": "text/plain"},
-                content=raw_mime,
+            resp = await client.post(
+                f"/users/{self._sender_upn}/sendMail",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"message": message, "saveToSentItems": False},
             )
-            if create_resp.status_code >= 400:
+            if resp.status_code >= 400:
                 raise GraphSendError(
-                    f"Graph create-message failed ({create_resp.status_code}): "
-                    f"{create_resp.text}"
-                )
-            message_id = create_resp.json()["id"]
-
-            send_resp = await client.post(
-                f"/users/{self._sender_upn}/messages/{message_id}/send",
-                headers=headers,
-            )
-            if send_resp.status_code >= 400:
-                raise GraphSendError(
-                    f"Graph send-message failed ({send_resp.status_code}): "
-                    f"{send_resp.text}"
+                    f"Graph sendMail failed ({resp.status_code}): {resp.text}"
                 )
 
-        logger.info("Relayed message %s via Graph as %s", message_id, self._sender_upn)
+        logger.info("Relayed message via Graph as %s", self._sender_upn)

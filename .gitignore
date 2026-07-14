@@ -6,4 +6,7 @@ venv/
 users.yaml
 *.pem
 *.pfx
+*.crt
+*.key
+certs/
 .pytest_cache/
