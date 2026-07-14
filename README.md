@@ -30,6 +30,54 @@ olarak tenant'taki **her mailbox adına** gönderim yapabilir hale gelir. Bunu m
 adresine (`GRAPH_SENDER_UPN`) kısıtlayın. Aksi halde bu proxy ele geçirilirse
 saldırgan tenant'taki herhangi bir kullanıcı adına e-posta gönderebilir.
 
+## M365 tarafında kurulum (admin adımları)
+
+Bu adımlar Azure/Entra portalında ve Exchange Online PowerShell'de, tenant
+admini tarafından yapılır -- proxy kodunun bir parçası değildir.
+
+**Not:** Bu akışta `GRAPH_SENDER_UPN` mailbox'ının (örn. `smtp@crudfab.com`)
+kendi parolasına ihtiyaç yoktur. Proxy, o kutu adına *uygulama kimliğiyle*
+(client_id + client_secret) Graph API üzerinden gönderim yapar; kutunun
+kendi parolası hiçbir yerde kullanılmaz.
+
+1. **Entra ID'de app registration oluşturun** (portal.azure.com → Microsoft
+   Entra ID → App registrations → New registration). Redirect URI
+   gerekmez (bu etkileşimsiz/daemon bir uygulama).
+2. **Overview** sayfasından `Application (client) ID` ve `Directory
+   (tenant) ID` değerlerini kopyalayın → `.env`'de `GRAPH_CLIENT_ID` ve
+   `GRAPH_TENANT_ID`.
+3. **Certificates & secrets** → New client secret → süresini belirleyin →
+   üretilen **değeri hemen kopyalayın** (bir daha gösterilmez) → `.env`'de
+   `GRAPH_CLIENT_SECRET`.
+4. **API permissions** → Add a permission → Microsoft Graph →
+   **Application permissions** → `Mail.Send` → Add.
+5. Aynı sayfada **"Grant admin consent for <tenant>"** butonuna basın
+   (Global Administrator veya Application Administrator rolü gerekir). Bu
+   olmadan `Mail.Send` çalışmaz.
+6. `smtp@crudfab.com` bir mailbox olarak mevcut değilse, Exchange admin
+   center'da bir **Shared Mailbox** olarak oluşturun (lisans gerektirmez).
+7. **Application Access Policy ile kısıtlama (zorunlu güvenlik adımı):**
+   `Mail.Send` (application) izni varsayılan olarak tenant'taki her
+   mailbox adına gönderime izin verir. `scripts/setup-application-access-policy.ps1`
+   bunu tek bir mailbox'a (`smtp@crudfab.com`) kısıtlar. Bu makinede henüz
+   hiçbir PowerShell modülü kurulu değilse script `ExchangeOnlineManagement`
+   modülünü `-Scope CurrentUser` ile kendisi kurar (admin hakkı gerekmez);
+   `Connect-ExchangeOnline` adımı ise Exchange Administrator/Global
+   Administrator yetkili bir hesapla etkileşimli tarayıcı girişi açar:
+
+   ```powershell
+   .\scripts\setup-application-access-policy.ps1 `
+       -AppId "<3. adımdaki Application (client) ID>" `
+       -SenderMailbox "smtp@crudfab.com" `
+       -AdminUpn "admin@crudfab.com"
+   ```
+
+   Script sonunda hem `smtp@crudfab.com` için "Granted" hem de rastgele
+   başka bir kullanıcı için "Denied" çıktısını göstermelidir -- ikisi de
+   doğrulanmadan bu adımı tamamlanmış saymayın. Policy değişikliklerinin
+   yayılması ~30 dakika sürebilir; hemen "Denied" görürseniz birkaç dakika
+   sonra `Test-ApplicationAccessPolicy` ile tekrar deneyin.
+
 ## Kurulum (prototip / geliştirme)
 
 ```bash
