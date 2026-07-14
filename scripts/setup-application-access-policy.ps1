@@ -34,6 +34,11 @@
     - Exchange Online'da Application Access Policy degisiklikleri
       yayilmasi icin ~30 dakikaya kadar surebilir; hemen "Denied" gorurseniz
       birkac dakika bekleyip tekrar Test-ApplicationAccessPolicy calistirin.
+    - Connect-ExchangeOnline "type initializer for
+      'Microsoft.Identity.Client.NativeInterop.API' threw an exception"
+      hatasi verirse (WAM broker native bileseni baslatilamiyor -- ozellikle
+      PowerShell modul yolu OneDrive'a senkronize bir klasordeyse gorulur),
+      script'i -DisableWAM switch'iyle calistirin.
 #>
 
 param(
@@ -51,7 +56,14 @@ param(
     # Exchange Online'a baglanacak admin hesabi (Exchange Administrator veya
     # Global Administrator rolu gerekir)
     [Parameter(Mandatory = $true)]
-    [string]$AdminUpn
+    [string]$AdminUpn,
+
+    # WAM (Web Account Manager) broker'i devre disi birakir. Connect-ExchangeOnline
+    # "type initializer for 'Microsoft.Identity.Client.NativeInterop.API' threw an
+    # exception" hatasi verirse (ozellikle modul OneDrive'a senkronize bir yolda
+    # kuruluysa gorulur) bu switch'i ekleyin. Bkz:
+    # https://learn.microsoft.com/en-us/troubleshoot/exchange/administration/wam-integration-issues
+    [switch]$DisableWAM
 )
 
 $ErrorActionPreference = "Stop"
@@ -68,7 +80,12 @@ else {
 Import-Module ExchangeOnlineManagement
 
 Write-Host "2) Exchange Online'a baglaniliyor ($AdminUpn) -- tarayicida oturum acmaniz istenecek..." -ForegroundColor Cyan
-Connect-ExchangeOnline -UserPrincipalName $AdminUpn
+if ($DisableWAM) {
+    Connect-ExchangeOnline -UserPrincipalName $AdminUpn -DisableWAM
+}
+else {
+    Connect-ExchangeOnline -UserPrincipalName $AdminUpn
+}
 
 try {
     Write-Host "3) $SenderMailbox mevcut mu kontrol ediliyor..." -ForegroundColor Cyan
