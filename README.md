@@ -130,6 +130,78 @@ STARTTLS bağlantısı üzerinden tüm SMTP akışını -- kimliksiz `MAIL FROM`
 reddi, yanlış parola reddi, doğru kimlik bilgileriyle Graph client'a relay --
 uçtan uca doğrular (`tests/test_server.py`, Graph API çağrısı mock'lanır).
 
+## Docker
+
+```bash
+docker build -t smtp-oauth-proxy:latest .
+```
+
+Container'da `users.yaml` elle oluşturulmaz: `SMTP_USERS_JSON` ortam
+değişkenine (düz metin `{"kullanici": "parola"}` JSON'u) verdiğiniz
+kimlik bilgileri, `docker-entrypoint.sh` tarafından her başlangıçta
+`smtp_oauth_proxy.generate_users` ile hash'lenip `SMTP_USERS_FILE`'a
+yazılır -- diskte düz metin parola hiç kalmaz.
+
+Hızlı yerel deneme (kendinden imzalı sertifika + tek kullanıcı):
+
+```bash
+openssl req -x509 -newkey rsa:2048 -keyout /tmp/tls.key -out /tmp/tls.crt -days 365 -nodes -subj "/CN=localhost"
+
+docker run --rm -p 587:587 \
+  -e GRAPH_TENANT_ID=... -e GRAPH_CLIENT_ID=... -e GRAPH_CLIENT_SECRET=... \
+  -e GRAPH_SENDER_UPN=smtp@crudfab.com \
+  -e SMTP_USERS_JSON='{"app1":"s3cret-pw"}' \
+  -v /tmp/tls.crt:/etc/smtp-oauth-proxy/tls/tls.crt:ro \
+  -v /tmp/tls.key:/etc/smtp-oauth-proxy/tls/tls.key:ro \
+  smtp-oauth-proxy:latest
+```
+
+**Not:** Bu sandbox'ta Docker CLI kurulu değil, dolayısıyla `docker build`
+ve container'ın gerçekten ayağa kalkması burada test edilemedi --
+Dockerfile ve entrypoint script'i elle gözden geçirildi, entrypoint'in
+sözdizimi `sh -n` ile doğrulandı, ama gerçek bir build/run denemesini
+kendi makinenizde yapmanız gerekiyor.
+
+## Helm
+
+Chart [charts/smtp-oauth-proxy](charts/smtp-oauth-proxy) altında. `helm lint`
+ve `helm template` ile (hem dev hem production değer setleriyle) doğrulandı;
+gerçek bir küme üzerinde `helm install` burada denenemedi (bu sandbox'ta
+`kubectl`/küme erişimi yok).
+
+**Dev/test kurulumu** (kendinden imzalı sertifika otomatik üretilir, kullanıcılar
+ve secret doğrudan `--set` ile verilir):
+
+```bash
+helm install smtp-relay charts/smtp-oauth-proxy \
+  --set graph.tenantId=<Directory tenant ID> \
+  --set graph.clientId=<Application client ID> \
+  --set graph.clientSecret=<client secret> \
+  --set graph.senderUpn=smtp@crudfab.com \
+  --set-json 'users.inline={"app1":"s3cret-pw"}'
+```
+
+**Production kurulumu** (sırlar önceden oluşturulmuş K8s Secret'larından
+referans verilir, hiçbiri Helm release values'inde açık metin kalmaz):
+
+```bash
+helm install smtp-relay charts/smtp-oauth-proxy \
+  --set graph.tenantId=<Directory tenant ID> \
+  --set graph.clientId=<Application client ID> \
+  --set graph.senderUpn=smtp@crudfab.com \
+  --set graph.existingSecretName=<GRAPH_CLIENT_SECRET iceren Secret> \
+  --set users.existingSecretName=<users.json iceren Secret> \
+  --set tls.existingSecretName=<kubernetes.io/tls Secret, orn. cert-manager> \
+  --set image.repository=<registry>/smtp-oauth-proxy --set image.tag=<tag>
+```
+
+`values.yaml`'daki tüm alanlar (`graph.*`, `smtp.*`, `tls.*`, `users.*`,
+`resources`, `securityContext`, ...) yorumlu olarak açıklanmıştır. TLS
+sertifikası için `tls.existingSecretName` verilmezse chart kendinden
+imzalı bir sertifika üretir ve `helm upgrade` sırasında (namespace'teki
+mevcut Secret'ı `lookup` ile okuyarak) aynı sertifikayı korur -- her
+upgrade'de yeni sertifika üretip pod'u gereksiz yeniden başlatmaz.
+
 ## Durum
 
 Bu bir **prototip**tir, henüz production'a hazır değildir. Eksikler / sonraki adımlar:
@@ -137,8 +209,14 @@ Bu bir **prototip**tir, henüz production'a hazır değildir. Eksikler / sonraki
 - [ ] Certificate tabanlı client auth (secret yerine)
 - [ ] Kalıcı retry/kuyruk (Graph çağrısı anlık başarısız olursa)
 - [ ] Yapılandırılabilir log/gözlemlenebilirlik
-- [ ] Systemd/Windows servis olarak çalıştırma dokümantasyonu
-- [x] Testler (auth ve SMTP akışı için)
-- [ ] Gerçek bir Entra ID app registration ile uçtan uca doğrulama (bu
-      prototip Graph gönderim adımını henüz gerçek bir tenant'a karşı
-      test etmedi)
+- [x] Testler (auth, SMTP akışı, MIME->Graph parse, users.yaml üretimi için)
+- [x] Gerçek bir Entra ID app registration ile uçtan uca doğrulama --
+      crudfab.com tenant'ına karşı SMTP AUTH, düz metin, HTML gövde ve
+      ekli mesajlar gerçekten gönderildi ve teslim edildi
+- [ ] Docker image'ının gerçek bir `docker build`/`docker run` ile
+      denenmesi (bu sandbox'ta Docker CLI yok, Dockerfile/entrypoint elle
+      gözden geçirildi ama build hiç çalıştırılmadı)
+- [ ] Helm chart'ının gerçek bir Kubernetes kümesinde `helm install` ile
+      denenmesi (bu sandbox'ta kümeye erişim yok; `helm lint`/`helm
+      template` ile şablon çıktısı doğrulandı ama pod'un gerçekten ayağa
+      kalkıp kalkmadığı test edilmedi)
