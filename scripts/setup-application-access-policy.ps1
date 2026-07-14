@@ -25,20 +25,31 @@
     gonderebilir -- bu adim atlanamaz.
 
 .NOTES
-    - Bu makinede hicbir PowerShell modulu kurulu degilse, script once
-      ExchangeOnlineManagement modulunu kurar (-Scope CurrentUser, admin
-      hakki gerektirmez).
+    - Bu makinede ExchangeOnlineManagement kurulu degilse, script onu
+      $ModulePath altina indirir (admin hakki gerektirmez).
     - Connect-ExchangeOnline interaktif bir tarayici girisi acar; bu yuzden
       script'i etkilesimli bir PowerShell oturumunda calistirmalisiniz
       (bu depoyu yoneten ajan bunu sizin adiniza calistiramaz).
     - Exchange Online'da Application Access Policy degisiklikleri
       yayilmasi icin ~30 dakikaya kadar surebilir; hemen "Denied" gorurseniz
       birkac dakika bekleyip tekrar Test-ApplicationAccessPolicy calistirin.
-    - Connect-ExchangeOnline "type initializer for
-      'Microsoft.Identity.Client.NativeInterop.API' threw an exception"
-      hatasi verirse (WAM broker native bileseni baslatilamiyor -- ozellikle
-      PowerShell modul yolu OneDrive'a senkronize bir klasordeyse gorulur),
-      script'i -DisableWAM switch'iyle calistirin.
+    - "type initializer for 'Microsoft.Identity.Client.NativeInterop.API'
+      threw an exception" hatasi -DisableWAM ile de duzelmiyorsa, gercek
+      sebep genellikle WAM'in kendisi degil: MSAL'in native msalruntime.dll
+      dosyasi, modul yolunda ASCII-disi karakter oldugunda (orn. Turkce
+      "Ş", "İ", "Ğ") yuklenemiyor (bkz. AzureAD/microsoft-authentication-
+      library-for-dotnet#5430). OneDrive'a senkronize "Documents" altindaki
+      varsayilan modul yolu boyle bir karakter iceriyorsa (orn.
+      "OneDrive - Sirket Adı Ş.Ti.") kurulum orada calismaz. Bu script bu
+      yuzden ExchangeOnlineManagement'i varsayilan olarak $ModulePath'e
+      (tamamen ASCII, OneDrive disi) kurar/import eder -- $env:LOCALAPPDATA
+      genelde OneDrive tarafindan senkronize edilmez ve kullanici adiniz
+      ASCII oldugu surece bu path guvenlidir.
+    - ONEMLI: Eger daha once ayni PowerShell penceresinde Connect-ExchangeOnline
+      calistirip bu hatayi aldiysanız, bozuk native assembly o process'e
+      zaten yuklenmis olabilir ve .NET assembly'ler process icinde
+      bosaltilamaz -- bu script'i calistirmadan once PowerShell penceresini
+      kapatip YENI bir pencere acin.
 #>
 
 param(
@@ -58,26 +69,47 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$AdminUpn,
 
-    # WAM (Web Account Manager) broker'i devre disi birakir. Connect-ExchangeOnline
-    # "type initializer for 'Microsoft.Identity.Client.NativeInterop.API' threw an
-    # exception" hatasi verirse (ozellikle modul OneDrive'a senkronize bir yolda
-    # kuruluysa gorulur) bu switch'i ekleyin. Bkz:
-    # https://learn.microsoft.com/en-us/troubleshoot/exchange/administration/wam-integration-issues
-    [switch]$DisableWAM
+    # WAM (Web Account Manager) broker'i devre disi birakir. Genelde gerekmez
+    # (bkz. asagidaki $ModulePath notu) ama ek bir guvenlik onlemi olarak
+    # varsayilan olarak acik.
+    [switch]$DisableWAM = $true,
+
+    # ExchangeOnlineManagement'in kurulacagi/import edilecegi klasor. ASCII-
+    # disi karakter icermeyen ve OneDrive'a senkronize OLMAYAN bir yol olmali
+    # -- aksi halde MSAL'in native msalruntime.dll'i yukleyemedigi bilinen bir
+    # .NET/MSAL hatasina (AzureAD/microsoft-authentication-library-for-dotnet
+    # #5430) veya OneDrive'in "cloud-only" placeholder dosyalarina takilabilir.
+    [string]$ModulePath = (Join-Path $env:LOCALAPPDATA "smtp-oauth-proxy\PSModules")
 )
 
 $ErrorActionPreference = "Stop"
 
-Write-Host "1) ExchangeOnlineManagement modulu kontrol ediliyor..." -ForegroundColor Cyan
-if (-not (Get-Module -ListAvailable -Name ExchangeOnlineManagement)) {
-    Write-Host "   Modul bulunamadi, kuruluyor (Scope: CurrentUser)..." -ForegroundColor Yellow
-    Install-Module -Name ExchangeOnlineManagement -Scope CurrentUser -Force -AllowClobber
-}
-else {
-    Write-Host "   Modul zaten kurulu." -ForegroundColor Green
+Write-Host "1) ExchangeOnlineManagement modulu kontrol ediliyor (yol: $ModulePath)..." -ForegroundColor Cyan
+
+if ($ModulePath -match '[^\x00-\x7F]') {
+    Write-Warning "ModulePath ASCII-disi karakter iceriyor, bu script'in onlemeye calistigi sorunu tetikleyebilir: $ModulePath"
 }
 
-Import-Module ExchangeOnlineManagement
+$alreadyLoaded = Get-Module -Name ExchangeOnlineManagement -ErrorAction SilentlyContinue
+if ($alreadyLoaded) {
+    Write-Warning "ExchangeOnlineManagement bu PowerShell oturumunda zaten yuklu ($($alreadyLoaded.ModuleBase)). .NET assembly'leri process icinde bosaltilamadigi icin farkli bir yoldan yeniden yuklenemez -- ayni hatayi tekrar alirsaniz bu PENCEREYI KAPATIP YENI bir PowerShell penceresi acin."
+}
+
+New-Item -ItemType Directory -Force -Path $ModulePath | Out-Null
+$installedManifest = Get-ChildItem -Path $ModulePath -Filter "ExchangeOnlineManagement.psd1" -Recurse -ErrorAction SilentlyContinue |
+    Sort-Object FullName -Descending | Select-Object -First 1
+
+if (-not $installedManifest) {
+    Write-Host "   Modul $ModulePath altinda bulunamadi, indiriliyor..." -ForegroundColor Yellow
+    Save-Module -Name ExchangeOnlineManagement -Path $ModulePath -Force
+    $installedManifest = Get-ChildItem -Path $ModulePath -Filter "ExchangeOnlineManagement.psd1" -Recurse |
+        Sort-Object FullName -Descending | Select-Object -First 1
+}
+else {
+    Write-Host "   Modul zaten $ModulePath altinda mevcut." -ForegroundColor Green
+}
+
+Import-Module $installedManifest.FullName -Force
 
 Write-Host "2) Exchange Online'a baglaniliyor ($AdminUpn) -- tarayicida oturum acmaniz istenecek..." -ForegroundColor Cyan
 if ($DisableWAM) {

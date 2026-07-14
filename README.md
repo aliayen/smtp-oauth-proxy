@@ -59,11 +59,17 @@ kendi parolası hiçbir yerde kullanılmaz.
 7. **Application Access Policy ile kısıtlama (zorunlu güvenlik adımı):**
    `Mail.Send` (application) izni varsayılan olarak tenant'taki her
    mailbox adına gönderime izin verir. `scripts/setup-application-access-policy.ps1`
-   bunu tek bir mailbox'a (`smtp@crudfab.com`) kısıtlar. Bu makinede henüz
-   hiçbir PowerShell modülü kurulu değilse script `ExchangeOnlineManagement`
-   modülünü `-Scope CurrentUser` ile kendisi kurar (admin hakkı gerekmez);
-   `Connect-ExchangeOnline` adımı ise Exchange Administrator/Global
-   Administrator yetkili bir hesapla etkileşimli tarayıcı girişi açar:
+   bunu tek bir mailbox'a (`smtp@crudfab.com`) kısıtlar. Script,
+   `ExchangeOnlineManagement` modülünü ASCII-only, OneDrive dışı bir yola
+   (`%LOCALAPPDATA%\smtp-oauth-proxy\PSModules`) indirip oradan yükler --
+   varsayılan PowerShell modül yolu OneDrive'a senkronize bir "Documents"
+   altındaysa ve şirket adında Türkçe karakter (`Ş`, `İ`, `Ğ` vb.)
+   geçiyorsa, MSAL'in native `msalruntime.dll`'i orada yüklenemiyor ve
+   `Connect-ExchangeOnline` "type initializer for
+   'Microsoft.Identity.Client.NativeInterop.API' threw an exception"
+   hatası veriyor (bilinen bir MSAL.NET hatası). `Connect-ExchangeOnline`
+   adımı Exchange Administrator/Global Administrator yetkili bir hesapla
+   etkileşimli tarayıcı girişi açar:
 
    ```powershell
    .\scripts\setup-application-access-policy.ps1 `
@@ -71,6 +77,12 @@ kendi parolası hiçbir yerde kullanılmaz.
        -SenderMailbox "smtp@crudfab.com" `
        -AdminUpn "admin@crudfab.com"
    ```
+
+   Yukarıdaki hatayı daha önce **aynı PowerShell penceresinde** aldıysanız
+   script'i çalıştırmadan önce pencereyi kapatıp yenisini açın -- bozuk
+   native assembly zaten o process'e yüklenmüş olabilir ve .NET
+   assembly'ler process içinde boşaltılamaz, hangi yoldan yüklerseniz
+   yükleyin aynı hatayı vermeye devam eder.
 
    Script sonunda hem `smtp@crudfab.com` için "Granted" hem de rastgele
    başka bir kullanıcı için "Denied" çıktısını göstermelidir -- ikisi de
