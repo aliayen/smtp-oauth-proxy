@@ -144,17 +144,25 @@ yazılır -- diskte düz metin parola hiç kalmaz.
 
 Hızlı yerel deneme (kendinden imzalı sertifika + tek kullanıcı):
 
-```bash
-openssl req -x509 -newkey rsa:2048 -keyout /tmp/tls.key -out /tmp/tls.crt -days 365 -nodes -subj "/CN=localhost"
+Ayarları `-e` ile satır içinde vermeyin -- `SMTP_USERS_JSON`'daki `{"..."}` gibi
+tırnak içeren değerler, kabuk/`docker.exe` komut satırı yeniden ayrıştırması
+sırasında (özellikle Windows'ta PowerShell + Docker Desktop kombinasyonunda)
+bozulabiliyor ve container içinde `JSONDecodeError` ile patlıyor. Bunun yerine
+`--env-file` ile bir dosyadan okutun -- kabuk hiç araya girmediği için bu sorun
+yaşanmaz, ayrıca değerler shell geçmişinde de kalmaz:
 
-docker run --rm -p 587:587 \
-  -e GRAPH_TENANT_ID=... -e GRAPH_CLIENT_ID=... -e GRAPH_CLIENT_SECRET=... \
-  -e GRAPH_SENDER_UPN=smtp@crudfab.com \
-  -e SMTP_USERS_JSON='{"app1":"s3cret-pw"}' \
-  -v /tmp/tls.crt:/etc/smtp-oauth-proxy/tls/tls.crt:ro \
-  -v /tmp/tls.key:/etc/smtp-oauth-proxy/tls/tls.key:ro \
+```bash
+copy docker.env.example docker.env   # PowerShell'de de calisir; degerleri doldurun
+
+openssl req -x509 -newkey rsa:2048 -keyout certs\server.key -out certs\server.crt -days 365 -nodes -subj "/CN=localhost"
+
+docker run --rm -p 587:587 --env-file docker.env `
+  -v .\certs\server.crt:/etc/smtp-oauth-proxy/tls/tls.crt:ro `
+  -v .\certs\server.key:/etc/smtp-oauth-proxy/tls/tls.key:ro `
   smtp-oauth-proxy:latest
 ```
+
+(Yukarıdaki devam satırı `` ` `` PowerShell içindir; bash/zsh'de `\` kullanın.)
 
 **Not:** Bu sandbox'ta Docker CLI kurulu değil, dolayısıyla `docker build`
 ve container'ın gerçekten ayağa kalkması burada test edilemedi --

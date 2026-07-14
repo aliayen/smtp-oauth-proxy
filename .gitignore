@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 venv/
 .env
+docker.env
 users.yaml
 *.pem
 *.pfx
