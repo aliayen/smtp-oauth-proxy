@@ -1,13 +1,13 @@
-FROM python:3.12-slim AS builder
+FROM python:3.12-alpine AS builder
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
-FROM python:3.12-slim
+FROM python:3.12-alpine
 WORKDIR /app
 
-RUN groupadd --gid 10001 appuser \
-    && useradd --uid 10001 --gid appuser --create-home --shell /usr/sbin/nologin appuser
+RUN addgroup -g 10001 -S appuser \
+    && adduser -u 10001 -S -G appuser -H -h /app -s /sbin/nologin appuser
 
 COPY --from=builder /install /usr/local
 COPY smtp_oauth_proxy ./smtp_oauth_proxy

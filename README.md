@@ -141,6 +141,16 @@ call is mocked).
 docker build -t smtp-oauth-proxy:latest .
 ```
 
+Built on `python:3.12-alpine`, not `-slim`. Debian-based `-slim` images still
+pull in `perl-base` (an "Essential" Debian package, unrelated to anything
+this proxy uses) along with the rest of the apt/dpkg package family --
+Alpine avoids that whole class of image-scanner findings, and all of this
+project's dependencies (including the ones with C extensions: argon2-cffi,
+cffi, cryptography, PyYAML) ship prebuilt musllinux wheels, so no compiler
+toolchain is needed in the image either. Verified by resolving the full
+`requirements.txt` dependency tree against the musllinux platform tag: every
+package downloads as a prebuilt wheel, none need to build from source.
+
 The container doesn't expect you to hand-create `users.yaml`: credentials
 you provide via the `SMTP_USERS_JSON` environment variable (plaintext
 `{"user": "password"}` JSON) are hashed by `docker-entrypoint.sh` into
