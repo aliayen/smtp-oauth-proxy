@@ -1,3 +1,9 @@
+# syntax=docker/dockerfile:1
+# check=skip=SecretsUsedInArgOrEnv
+# The check above flags ENV keys containing "KEY"/"SECRET"/etc. by name
+# alone. SMTP_TLS_KEY_PATH is a *path* to a file mounted at runtime (see
+# the TLS volume mount in the Helm chart / docker run -v), never a secret
+# value -- nothing sensitive is baked into this image via ENV or ARG.
 FROM python:3.12-alpine AS builder
 WORKDIR /app
 COPY requirements.txt .

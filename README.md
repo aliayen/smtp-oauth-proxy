@@ -181,11 +181,26 @@ docker run --rm -p 587:587 --env-file docker.env `
 (The line-continuation backtick `` ` `` above is for PowerShell; use `\`
 in bash/zsh.)
 
-**Note:** the Docker CLI isn't installed in this sandbox, so `docker build`
-and actually starting the container couldn't be tested here -- the
-Dockerfile and entrypoint script were reviewed by hand, and the
-entrypoint's syntax was verified with `sh -n`, but you'll need to try a
-real build/run on your own machine.
+If you're running this from Git Bash instead of native PowerShell/cmd,
+set `MSYS_NO_PATHCONV=1` before the `docker run` command -- MSYS's
+automatic POSIX-to-Windows path conversion mangles single-file bind mounts
+like `-v .\certs\server.crt:/etc/smtp-oauth-proxy/tls/tls.crt:ro`, and the
+container fails at startup with `FileNotFoundError` because the mount
+silently didn't happen.
+
+`docker build --check` runs clean (no warnings). If you see
+`SecretsUsedInArgOrEnv` flagging `SMTP_TLS_KEY_PATH`, that's a false
+positive from the checker matching on the substring "KEY" in the
+variable name -- it's a file path, not a secret value (see the
+`# check=skip=...` directive at the top of the Dockerfile).
+
+Built and ran the real image against this Dockerfile: `docker build
+--check` reported no warnings, the container starts, `generate_users`
+correctly hashes `SMTP_USERS_JSON` into `/app/run/users.yaml`, and a real
+SMTP AUTH flow against it behaves identically to the non-container tests
+(530 unauthenticated, 535 wrong password, successful login against the
+generated users.yaml). Confirmed inside the running container: no `perl`,
+no `apt`/`dpkg`, and the process runs as uid 10001 (non-root).
 
 ## Helm
 
@@ -239,9 +254,10 @@ This is a **prototype**, not yet production-ready. What's missing / next steps:
 - [x] End-to-end verification against a real Entra ID app registration --
       plaintext, HTML-body, and attachment messages were actually sent
       and delivered against the crudfab.com tenant
-- [ ] Trying the Docker image with a real `docker build`/`docker run`
-      (no Docker CLI in this sandbox; the Dockerfile/entrypoint were
-      reviewed by hand but the build itself was never run)
+- [x] Trying the Docker image with a real `docker build`/`docker run` --
+      built and ran the actual Alpine-based image, verified the full SMTP
+      AUTH flow against it, and confirmed no perl/apt/dpkg and non-root
+      (uid 10001) inside the running container
 - [ ] Trying the Helm chart with `helm install` on a real Kubernetes
       cluster (no cluster access in this sandbox; `helm lint`/`helm
       template` verified the rendered output, but whether the pod
