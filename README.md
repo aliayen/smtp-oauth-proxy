@@ -202,6 +202,20 @@ SMTP AUTH flow against it behaves identically to the non-container tests
 generated users.yaml). Confirmed inside the running container: no `perl`,
 no `apt`/`dpkg`, and the process runs as uid 10001 (non-root).
 
+`pip` itself is also removed from the final image (`python -m pip
+uninstall -y pip`), along with the separate pip wheel bundled inside the
+stdlib's `ensurepip` module -- nothing at runtime here ever invokes pip or
+creates a venv, so keeping either around is just unused attack surface (and
+a vulnerability scanner will flag whatever pip version the base image
+happens to ship, same as it did for Perl). Note that removing files in a
+later Docker layer doesn't shrink the image's on-disk layer history -- it
+only removes them from the final container's filesystem view, which is
+what both a running container and (for tools that scan the merged image
+state, e.g. Docker Scout) a vulnerability scanner actually see. Verified
+directly: `find /` inside the built container turns up no pip files
+(module import, `pip` command, and the `ensurepip` bundled wheel are all
+gone) while the app's own modules still import fine.
+
 ## Helm
 
 The chart lives under [charts/smtp-oauth-proxy](charts/smtp-oauth-proxy).
