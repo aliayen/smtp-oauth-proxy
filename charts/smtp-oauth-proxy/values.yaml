@@ -10,46 +10,46 @@ service:
   port: 587
 
 smtp:
-  # Bos birakin ("") -- tum arayuzlerde dinler. "0.0.0.0" KULLANMAYIN: proxy
-  # Windows'ta bunu desteklemiyor (bkz. proje README'si); Linux container'da
-  # calisir ama tutarlilik icin proxy her yerde bos deger bekliyor.
+  # Leave empty ("") to listen on all interfaces. Do NOT use "0.0.0.0": the
+  # proxy doesn't support it on Windows (see project README); it works fine
+  # in a Linux container, but the proxy expects an empty value everywhere
+  # for consistency.
   listenHost: ""
   listenPort: 587
 
-# Entra ID app registration + Exchange Online Application Access Policy
-# kurulumu icin proje README'sindeki "M365 tarafinda kurulum" bolumune bakin.
+# See the "M365-side setup" section in the project README for the Entra ID
+# app registration + Exchange Online Application Access Policy steps.
 graph:
   tenantId: ""
   clientId: ""
   senderUpn: ""
-  # Sadece dev/test: dogrudan deger verirseniz chart bundan bir Secret
-  # olusturur (acik metin Helm release values'inda kalir). Production'da
-  # existingSecretName kullanin.
+  # Dev/test only: setting this directly makes the chart create a Secret
+  # from it (the plaintext value stays in the Helm release values). Use
+  # existingSecretName in production.
   clientSecret: ""
   existingSecretName: ""
   existingSecretKey: "client-secret"
 
-# TLS sertifikasi: production'da existingSecretName ile cert-manager vb.
-# tarafindan yonetilen bir kubernetes.io/tls Secret'ini referans verin.
-# Bos birakilirsa chart kendinden imzali bir sertifika uretir (sadece
-# dev/test icin yeterli gucte) ve upgrade'ler arasinda ayni sertifikayi
-# korur (mevcut Secret'i "lookup" ile okuyup yeniden kullanir).
+# TLS certificate: in production, reference a kubernetes.io/tls Secret
+# managed by something like cert-manager via existingSecretName. If left
+# empty, the chart generates a self-signed certificate (only strong enough
+# for dev/test) and keeps reusing the same one across upgrades (reads the
+# existing Secret via "lookup" instead of regenerating it).
 tls:
   existingSecretName: ""
   selfSigned:
     commonName: "smtp-oauth-proxy"
     validityDays: 365
 
-# Yerel SMTP AUTH kullanicilari (M365 hesaplariyla ilgisi yoktur). Container
-# baslarken SMTP_USERS_JSON'daki acik metin parolalar generate_users.py
-# tarafindan hash'lenip users.yaml'a yazilir -- elle dosya olusturmaya
-# gerek yoktur.
+# Local SMTP AUTH users (unrelated to M365 accounts). On startup, the
+# plaintext passwords in SMTP_USERS_JSON are hashed by generate_users.py
+# and written to users.yaml -- no manual file creation needed.
 users:
   existingSecretName: ""
   existingSecretKey: "users.json"
-  # Sadece dev/test: helm install --set-json 'users.inline={"app1":"parola123"}'
-  # Production'da existingSecretName kullanin (acik metin parola Helm
-  # release values'inda kalmasin).
+  # Dev/test only: helm install --set-json 'users.inline={"app1":"password123"}'
+  # Use existingSecretName in production (keep plaintext passwords out of
+  # the Helm release values).
   inline: {}
 
 resources: {}

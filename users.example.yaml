@@ -1,8 +1,8 @@
-# Yerel SMTP AUTH kullanıcıları. Bunlar M365 hesapları DEĞİLDİR; sadece bu
-# proxy'ye SMTP üzerinden bağlanacak dahili uygulamalar için kimlik
-# bilgileridir. Gerçek kullanıcı listenizi users.yaml'a yazın (gitignore'lu).
+# Local SMTP AUTH users. These are NOT M365 accounts -- just credentials
+# for internal apps that will connect to this proxy over SMTP. Write your
+# real user list to users.yaml (gitignored).
 #
-# Hash üretmek için:
+# To generate a hash:
 #   python -m smtp_oauth_proxy.auth
 users:
   app1:

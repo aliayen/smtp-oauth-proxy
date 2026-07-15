@@ -1,134 +1,139 @@
 # smtp-oauth-proxy
 
-Küçük bir prototip: dahili uygulamalardan gelen standart, kimlik doğrulamalı SMTP
-bağlantılarını kabul eder; mesajları Microsoft 365 kutusundan **Microsoft Graph API**
-üzerinden (app-only OAuth2 / client credentials) relay eder.
+A small prototype: accepts standard, authenticated SMTP connections from
+internal apps and relays messages to a Microsoft 365 mailbox via
+**Microsoft Graph API** (app-only OAuth2 / client credentials).
 
-M365, SMTP AUTH için Basic Auth'u kabul etmiyor (sadece OAuth2/XOAUTH2). Bu proxy,
-sadece SMTP protokolünü konuşabilen uygulamalar ile M365'in OAuth zorunluluğu
-arasındaki köprüyü kurar.
+M365 doesn't accept Basic Auth for SMTP AUTH (OAuth2/XOAUTH2 only). This
+proxy bridges apps that only speak the SMTP protocol with M365's OAuth
+requirement.
 
-## Mimari
+## Architecture
 
 ```
-[App] --SMTP AUTH LOGIN/PLAIN + STARTTLS--> [Bu proxy] --Graph API (OAuth2 client credentials)--> [M365]
+[App] --SMTP AUTH LOGIN/PLAIN + STARTTLS--> [This proxy] --Graph API (OAuth2 client credentials)--> [M365]
 ```
 
-1. Proxy, yerel bir kullanıcı/parola listesine göre gelen SMTP AUTH'u doğrular
-   (bu kimlik bilgilerinin M365 ile hiçbir ilgisi yoktur).
-2. Kabul edilen mesajın ham MIME içeriği Python'ın `email` modülüyle parse edilip
-   Graph'ın `sendMail` JSON şemasına (`subject`, alıcılar, gövde, ekler) çevrilir ve
-   `POST /users/{sender}/sendMail` ile tek çağrıda gönderilir.
-3. Graph'a erişim, **app-only (client credentials) OAuth2** akışı ile alınan token
-   üzerinden yapılır (kullanıcı context'i yok).
+1. The proxy authenticates incoming SMTP AUTH against a local
+   username/password list (these credentials have nothing to do with M365).
+2. The accepted message's raw MIME content is parsed with Python's `email`
+   module, converted into Graph's `sendMail` JSON schema (`subject`,
+   recipients, body, attachments), and sent in a single
+   `POST /users/{sender}/sendMail` call.
+3. Access to Graph is obtained via the **app-only (client credentials)
+   OAuth2** flow (no user context involved).
 
-   **Neden ham MIME'ı doğrudan Graph'a iletmiyoruz:** İlk denemede ham MIME'ı
-   `POST /users/{sender}/messages` ile taslak olarak oluşturup sonra `/send`
-   ile göndermeyi denedik -- daha az kod, MIME'ı hiç parse etmeden. Ama bu iki
-   adımlı yöntem `Mail.ReadWrite` iznini gerektiriyor; halbuki bu proxy'ye
-   sadece `Mail.Send` verilmiş (kasıtlı olarak: proxy sadece gönderebilsin,
-   kısıtlanmış mailbox'taki mevcut postayı okuyup/silemesin). `sendMail`
-   action'ı sadece `Mail.Send` gerektirdiği için, ham MIME'ı parse edip
-   `sendMail`'e uygun JSON'a çevirmek gerekti -- daha fazla kod karşılığında
-   daha az yetki.
+   **Why we don't forward the raw MIME straight to Graph:** the first
+   attempt created a draft from the raw MIME via
+   `POST /users/{sender}/messages` and then sent it via `/send` -- less
+   code, no MIME parsing at all. But that two-step approach requires the
+   `Mail.ReadWrite` permission; this proxy is only granted `Mail.Send`
+   (deliberately: the proxy should only be able to send, never read or
+   delete existing mail in the restricted mailbox). Since the `sendMail`
+   action only requires `Mail.Send`, the raw MIME had to be parsed into
+   JSON suitable for `sendMail` instead -- more code in exchange for less
+   privilege.
 
-## Güvenlik notu (önemli)
+## Security note (important)
 
-Entra ID'de bu uygulamaya `Mail.Send` **Application** izni verildiğinde, varsayılan
-olarak tenant'taki **her mailbox adına** gönderim yapabilir hale gelir. Bunu mutlaka
-`New-ApplicationAccessPolicy` (Exchange Online PowerShell) ile sadece gönderen
-adresine (`GRAPH_SENDER_UPN`) kısıtlayın. Aksi halde bu proxy ele geçirilirse
-saldırgan tenant'taki herhangi bir kullanıcı adına e-posta gönderebilir.
+Granting this app the `Mail.Send` **Application** permission in Entra ID
+lets it send as **any mailbox in the tenant** by default. You must
+restrict it to the sender address (`GRAPH_SENDER_UPN`) with
+`New-ApplicationAccessPolicy` (Exchange Online PowerShell). Otherwise, if
+this proxy is ever compromised, an attacker could send email as any user
+in the tenant.
 
-## M365 tarafında kurulum (admin adımları)
+## M365-side setup (admin steps)
 
-Bu adımlar Azure/Entra portalında ve Exchange Online PowerShell'de, tenant
-admini tarafından yapılır -- proxy kodunun bir parçası değildir.
+These steps happen in the Azure/Entra portal and Exchange Online
+PowerShell, done by a tenant admin -- they're not part of the proxy code.
 
-**Not:** Bu akışta `GRAPH_SENDER_UPN` mailbox'ının (örn. `smtp@crudfab.com`)
-kendi parolasına ihtiyaç yoktur. Proxy, o kutu adına *uygulama kimliğiyle*
-(client_id + client_secret) Graph API üzerinden gönderim yapar; kutunun
-kendi parolası hiçbir yerde kullanılmaz.
+**Note:** this flow never needs the `GRAPH_SENDER_UPN` mailbox's (e.g.
+`smtp@crudfab.com`) own password. The proxy sends as that mailbox using
+the *app's identity* (client_id + client_secret) via Graph API; the
+mailbox's own password is never used anywhere.
 
-1. **Entra ID'de app registration oluşturun** (portal.azure.com → Microsoft
-   Entra ID → App registrations → New registration). Redirect URI
-   gerekmez (bu etkileşimsiz/daemon bir uygulama).
-2. **Overview** sayfasından `Application (client) ID` ve `Directory
-   (tenant) ID` değerlerini kopyalayın → `.env`'de `GRAPH_CLIENT_ID` ve
+1. **Create an app registration in Entra ID** (portal.azure.com →
+   Microsoft Entra ID → App registrations → New registration). No
+   redirect URI needed (this is a non-interactive/daemon app).
+2. From the **Overview** page, copy the `Application (client) ID` and
+   `Directory (tenant) ID` → into `.env` as `GRAPH_CLIENT_ID` and
    `GRAPH_TENANT_ID`.
-3. **Certificates & secrets** → New client secret → süresini belirleyin →
-   üretilen **değeri hemen kopyalayın** (bir daha gösterilmez) → `.env`'de
-   `GRAPH_CLIENT_SECRET`.
+3. **Certificates & secrets** → New client secret → set an expiry →
+   **copy the generated value immediately** (it's never shown again) →
+   into `.env` as `GRAPH_CLIENT_SECRET`.
 4. **API permissions** → Add a permission → Microsoft Graph →
    **Application permissions** → `Mail.Send` → Add.
-5. Aynı sayfada **"Grant admin consent for <tenant>"** butonuna basın
-   (Global Administrator veya Application Administrator rolü gerekir). Bu
-   olmadan `Mail.Send` çalışmaz.
-6. `smtp@crudfab.com` bir mailbox olarak mevcut değilse, Exchange admin
-   center'da bir **Shared Mailbox** olarak oluşturun (lisans gerektirmez).
-7. **Application Access Policy ile kısıtlama (zorunlu güvenlik adımı):**
-   `Mail.Send` (application) izni varsayılan olarak tenant'taki her
-   mailbox adına gönderime izin verir. `scripts/setup-application-access-policy.ps1`
-   bunu tek bir mailbox'a (`smtp@crudfab.com`) kısıtlar. Script,
-   `ExchangeOnlineManagement` modülünü ASCII-only, OneDrive dışı bir yola
-   (`%LOCALAPPDATA%\smtp-oauth-proxy\PSModules`) indirip oradan yükler --
-   varsayılan PowerShell modül yolu OneDrive'a senkronize bir "Documents"
-   altındaysa ve şirket adında Türkçe karakter (`Ş`, `İ`, `Ğ` vb.)
-   geçiyorsa, MSAL'in native `msalruntime.dll`'i orada yüklenemiyor ve
-   `Connect-ExchangeOnline` "type initializer for
-   'Microsoft.Identity.Client.NativeInterop.API' threw an exception"
-   hatası veriyor (bilinen bir MSAL.NET hatası). `Connect-ExchangeOnline`
-   adımı Exchange Administrator/Global Administrator yetkili bir hesapla
-   etkileşimli tarayıcı girişi açar:
+5. On the same page, click **"Grant admin consent for <tenant>"**
+   (requires the Global Administrator or Application Administrator role).
+   `Mail.Send` won't work without this.
+6. If `smtp@crudfab.com` doesn't already exist as a mailbox, create it in
+   the Exchange admin center as a **Shared Mailbox** (no license required).
+7. **Restrict it with an Application Access Policy (a required security
+   step):** `Mail.Send` (application) grants send access to every mailbox
+   in the tenant by default. `scripts/setup-application-access-policy.ps1`
+   restricts it to a single mailbox (`smtp@crudfab.com`). The script
+   downloads and imports the `ExchangeOnlineManagement` module from an
+   ASCII-only, non-OneDrive path
+   (`%LOCALAPPDATA%\smtp-oauth-proxy\PSModules`) -- if your default
+   PowerShell module path runs through a OneDrive-synced "Documents"
+   folder and the company name contains an accented character, MSAL's
+   native `msalruntime.dll` fails to load there and
+   `Connect-ExchangeOnline` throws "type initializer for
+   'Microsoft.Identity.Client.NativeInterop.API' threw an exception" (a
+   known MSAL.NET issue). The `Connect-ExchangeOnline` step opens an
+   interactive browser sign-in with an Exchange Administrator/Global
+   Administrator account:
 
    ```powershell
    .\scripts\setup-application-access-policy.ps1 `
-       -AppId "<3. adımdaki Application (client) ID>" `
+       -AppId "<Application (client) ID from step 3>" `
        -SenderMailbox "smtp@crudfab.com" `
        -AdminUpn "admin@crudfab.com"
    ```
 
-   Yukarıdaki hatayı daha önce **aynı PowerShell penceresinde** aldıysanız
-   script'i çalıştırmadan önce pencereyi kapatıp yenisini açın -- bozuk
-   native assembly zaten o process'e yüklenmüş olabilir ve .NET
-   assembly'ler process içinde boşaltılamaz, hangi yoldan yüklerseniz
-   yükleyin aynı hatayı vermeye devam eder.
+   If you already hit the error above **in the same PowerShell window**,
+   close it and open a new one before running the script -- the broken
+   native assembly may already be loaded into that process, and .NET
+   assemblies can't be unloaded within a process, so it'll keep failing no
+   matter which path you load it from.
 
-   Script sonunda hem `smtp@crudfab.com` için "Granted" hem de rastgele
-   başka bir kullanıcı için "Denied" çıktısını göstermelidir -- ikisi de
-   doğrulanmadan bu adımı tamamlanmış saymayın. Policy değişikliklerinin
-   yayılması ~30 dakika sürebilir; hemen "Denied" görürseniz birkaç dakika
-   sonra `Test-ApplicationAccessPolicy` ile tekrar deneyin.
+   At the end, the script should show both "Granted" for
+   `smtp@crudfab.com` and "Denied" for some other random user -- don't
+   consider this step done until both are verified. Policy changes can
+   take up to ~30 minutes to propagate; if you see "Denied" right away,
+   wait a few minutes and retry with `Test-ApplicationAccessPolicy`.
 
-## Kurulum (prototip / geliştirme)
+## Setup (prototype / development)
 
 ```bash
 python -m venv .venv
 .venv\Scripts\activate   # Windows
 pip install -r requirements.txt
-copy .env.example .env   # değerleri doldurun
-copy users.example.yaml users.yaml   # yerel SMTP kullanıcılarını tanımlayın
+copy .env.example .env   # fill in the values
+copy users.example.yaml users.yaml   # define local SMTP users
 python -m smtp_oauth_proxy.main
 ```
 
-`SMTP_TLS_CERT_PATH`/`SMTP_TLS_KEY_PATH` için gerçek bir sertifika yoksa,
-yerel testte kendinden imzalı bir tane üretebilirsiniz:
+If you don't have a real certificate for `SMTP_TLS_CERT_PATH`/`SMTP_TLS_KEY_PATH`,
+you can generate a self-signed one for local testing:
 
 ```bash
 openssl req -x509 -newkey rsa:2048 -keyout certs/server.key -out certs/server.crt -days 365 -nodes -subj "/CN=localhost"
 ```
 
-## Test
+## Testing
 
 ```bash
 pip install -r requirements-dev.txt
 pytest
 ```
 
-Testler yerel SMTP AUTH doğrulamasını (`tests/test_auth.py`) ve gerçek bir
-STARTTLS bağlantısı üzerinden tüm SMTP akışını -- kimliksiz `MAIL FROM`
-reddi, yanlış parola reddi, doğru kimlik bilgileriyle Graph client'a relay --
-uçtan uca doğrular (`tests/test_server.py`, Graph API çağrısı mock'lanır).
+Tests cover local SMTP AUTH verification (`tests/test_auth.py`) and the
+whole SMTP flow end-to-end over a real STARTTLS connection -- unauthenticated
+`MAIL FROM` rejection, wrong-password rejection, and relaying to the Graph
+client with correct credentials (`tests/test_server.py`, the Graph API
+call is mocked).
 
 ## Docker
 
@@ -136,23 +141,24 @@ uçtan uca doğrular (`tests/test_server.py`, Graph API çağrısı mock'lanır)
 docker build -t smtp-oauth-proxy:latest .
 ```
 
-Container'da `users.yaml` elle oluşturulmaz: `SMTP_USERS_JSON` ortam
-değişkenine (düz metin `{"kullanici": "parola"}` JSON'u) verdiğiniz
-kimlik bilgileri, `docker-entrypoint.sh` tarafından her başlangıçta
-`smtp_oauth_proxy.generate_users` ile hash'lenip `SMTP_USERS_FILE`'a
-yazılır -- diskte düz metin parola hiç kalmaz.
+The container doesn't expect you to hand-create `users.yaml`: credentials
+you provide via the `SMTP_USERS_JSON` environment variable (plaintext
+`{"user": "password"}` JSON) are hashed by `docker-entrypoint.sh` into
+`SMTP_USERS_FILE` on every startup via `smtp_oauth_proxy.generate_users`
+-- the plaintext password never lands on disk.
 
-Hızlı yerel deneme (kendinden imzalı sertifika + tek kullanıcı):
+Quick local test (self-signed certificate + a single user):
 
-Ayarları `-e` ile satır içinde vermeyin -- `SMTP_USERS_JSON`'daki `{"..."}` gibi
-tırnak içeren değerler, kabuk/`docker.exe` komut satırı yeniden ayrıştırması
-sırasında (özellikle Windows'ta PowerShell + Docker Desktop kombinasyonunda)
-bozulabiliyor ve container içinde `JSONDecodeError` ile patlıyor. Bunun yerine
-`--env-file` ile bir dosyadan okutun -- kabuk hiç araya girmediği için bu sorun
-yaşanmaz, ayrıca değerler shell geçmişinde de kalmaz:
+Don't pass settings inline with `-e` -- values containing quotes, like
+`SMTP_USERS_JSON`'s `{"..."}`, can get mangled during shell/`docker.exe`
+command-line re-parsing (particularly on Windows with the PowerShell +
+Docker Desktop combination) and blow up inside the container with a
+`JSONDecodeError`. Read them from a file with `--env-file` instead -- since
+no shell gets in the way, this problem doesn't happen, and the values
+don't end up in shell history either:
 
 ```bash
-copy docker.env.example docker.env   # PowerShell'de de calisir; degerleri doldurun
+copy docker.env.example docker.env   # also works in PowerShell; fill in the values
 
 openssl req -x509 -newkey rsa:2048 -keyout certs\server.key -out certs\server.crt -days 365 -nodes -subj "/CN=localhost"
 
@@ -162,23 +168,24 @@ docker run --rm -p 587:587 --env-file docker.env `
   smtp-oauth-proxy:latest
 ```
 
-(Yukarıdaki devam satırı `` ` `` PowerShell içindir; bash/zsh'de `\` kullanın.)
+(The line-continuation backtick `` ` `` above is for PowerShell; use `\`
+in bash/zsh.)
 
-**Not:** Bu sandbox'ta Docker CLI kurulu değil, dolayısıyla `docker build`
-ve container'ın gerçekten ayağa kalkması burada test edilemedi --
-Dockerfile ve entrypoint script'i elle gözden geçirildi, entrypoint'in
-sözdizimi `sh -n` ile doğrulandı, ama gerçek bir build/run denemesini
-kendi makinenizde yapmanız gerekiyor.
+**Note:** the Docker CLI isn't installed in this sandbox, so `docker build`
+and actually starting the container couldn't be tested here -- the
+Dockerfile and entrypoint script were reviewed by hand, and the
+entrypoint's syntax was verified with `sh -n`, but you'll need to try a
+real build/run on your own machine.
 
 ## Helm
 
-Chart [charts/smtp-oauth-proxy](charts/smtp-oauth-proxy) altında. `helm lint`
-ve `helm template` ile (hem dev hem production değer setleriyle) doğrulandı;
-gerçek bir küme üzerinde `helm install` burada denenemedi (bu sandbox'ta
-`kubectl`/küme erişimi yok).
+The chart lives under [charts/smtp-oauth-proxy](charts/smtp-oauth-proxy).
+Verified with `helm lint` and `helm template` (with both dev and
+production value sets); `helm install` against a real cluster couldn't be
+tried here (no `kubectl`/cluster access in this sandbox).
 
-**Dev/test kurulumu** (kendinden imzalı sertifika otomatik üretilir, kullanıcılar
-ve secret doğrudan `--set` ile verilir):
+**Dev/test setup** (self-signed certificate generated automatically,
+users and secret passed directly via `--set`):
 
 ```bash
 helm install smtp-relay charts/smtp-oauth-proxy \
@@ -189,42 +196,43 @@ helm install smtp-relay charts/smtp-oauth-proxy \
   --set-json 'users.inline={"app1":"s3cret-pw"}'
 ```
 
-**Production kurulumu** (sırlar önceden oluşturulmuş K8s Secret'larından
-referans verilir, hiçbiri Helm release values'inde açık metin kalmaz):
+**Production setup** (secrets are referenced from pre-existing K8s
+Secrets, none of them stay in plaintext in the Helm release values):
 
 ```bash
 helm install smtp-relay charts/smtp-oauth-proxy \
   --set graph.tenantId=<Directory tenant ID> \
   --set graph.clientId=<Application client ID> \
   --set graph.senderUpn=smtp@crudfab.com \
-  --set graph.existingSecretName=<GRAPH_CLIENT_SECRET iceren Secret> \
-  --set users.existingSecretName=<users.json iceren Secret> \
-  --set tls.existingSecretName=<kubernetes.io/tls Secret, orn. cert-manager> \
+  --set graph.existingSecretName=<Secret containing GRAPH_CLIENT_SECRET> \
+  --set users.existingSecretName=<Secret containing users.json> \
+  --set tls.existingSecretName=<kubernetes.io/tls Secret, e.g. from cert-manager> \
   --set image.repository=<registry>/smtp-oauth-proxy --set image.tag=<tag>
 ```
 
-`values.yaml`'daki tüm alanlar (`graph.*`, `smtp.*`, `tls.*`, `users.*`,
-`resources`, `securityContext`, ...) yorumlu olarak açıklanmıştır. TLS
-sertifikası için `tls.existingSecretName` verilmezse chart kendinden
-imzalı bir sertifika üretir ve `helm upgrade` sırasında (namespace'teki
-mevcut Secret'ı `lookup` ile okuyarak) aynı sertifikayı korur -- her
-upgrade'de yeni sertifika üretip pod'u gereksiz yeniden başlatmaz.
+Every field in `values.yaml` (`graph.*`, `smtp.*`, `tls.*`, `users.*`,
+`resources`, `securityContext`, ...) is documented with comments. If
+`tls.existingSecretName` isn't set, the chart generates a self-signed
+certificate and keeps reusing the same one across `helm upgrade` runs (by
+reading the existing Secret in the namespace via `lookup`) -- it won't
+generate a new certificate and needlessly restart the pod on every
+upgrade.
 
-## Durum
+## Status
 
-Bu bir **prototip**tir, henüz production'a hazır değildir. Eksikler / sonraki adımlar:
+This is a **prototype**, not yet production-ready. What's missing / next steps:
 
-- [ ] Certificate tabanlı client auth (secret yerine)
-- [ ] Kalıcı retry/kuyruk (Graph çağrısı anlık başarısız olursa)
-- [ ] Yapılandırılabilir log/gözlemlenebilirlik
-- [x] Testler (auth, SMTP akışı, MIME->Graph parse, users.yaml üretimi için)
-- [x] Gerçek bir Entra ID app registration ile uçtan uca doğrulama --
-      crudfab.com tenant'ına karşı SMTP AUTH, düz metin, HTML gövde ve
-      ekli mesajlar gerçekten gönderildi ve teslim edildi
-- [ ] Docker image'ının gerçek bir `docker build`/`docker run` ile
-      denenmesi (bu sandbox'ta Docker CLI yok, Dockerfile/entrypoint elle
-      gözden geçirildi ama build hiç çalıştırılmadı)
-- [ ] Helm chart'ının gerçek bir Kubernetes kümesinde `helm install` ile
-      denenmesi (bu sandbox'ta kümeye erişim yok; `helm lint`/`helm
-      template` ile şablon çıktısı doğrulandı ama pod'un gerçekten ayağa
-      kalkıp kalkmadığı test edilmedi)
+- [ ] Certificate-based client auth (instead of a secret)
+- [ ] Durable retry/queue (in case a Graph call fails transiently)
+- [ ] Configurable logging/observability
+- [x] Tests (for auth, the SMTP flow, MIME->Graph parsing, and users.yaml generation)
+- [x] End-to-end verification against a real Entra ID app registration --
+      plaintext, HTML-body, and attachment messages were actually sent
+      and delivered against the crudfab.com tenant
+- [ ] Trying the Docker image with a real `docker build`/`docker run`
+      (no Docker CLI in this sandbox; the Dockerfile/entrypoint were
+      reviewed by hand but the build itself was never run)
+- [ ] Trying the Helm chart with `helm install` on a real Kubernetes
+      cluster (no cluster access in this sandbox; `helm lint`/`helm
+      template` verified the rendered output, but whether the pod
+      actually comes up was never tested)

@@ -1,98 +1,96 @@
 <#
 .SYNOPSIS
-    smtp-oauth-proxy'nin Entra ID app registration'ini SADECE tek bir M365
-    mailbox'ina (varsayilan: smtp@crudfab.com) gonderim yapabilecek sekilde
-    kisitlar.
+    Restricts smtp-oauth-proxy's Entra ID app registration so it can send
+    as ONLY one M365 mailbox (default: smtp@crudfab.com).
 
 .DESCRIPTION
-    Bu script'i calistirmadan once:
-      1. Entra ID portalinda (portal.azure.com > Microsoft Entra ID >
-         App registrations) bir uygulama kaydi olusturun.
-      2. API permissions > Add a permission > Microsoft Graph >
-         Application permissions > Mail.Send > ekleyin.
-      3. "Grant admin consent for <tenant>" butonuna basin (Global/Application
-         Administrator yetkisi gerektirir).
-      4. Certificates & secrets > New client secret ile bir sir uretin,
-         DEGERINI HEMEN KOPYALAYIN (bir daha gosterilmez).
-      5. Uygulamanin "Application (client) ID"sini asagidaki $AppId
-         degiskenine yazin.
+    Before running this script:
+      1. Create an app registration in the Entra ID portal (portal.azure.com >
+         Microsoft Entra ID > App registrations).
+      2. Add API permissions > Add a permission > Microsoft Graph >
+         Application permissions > Mail.Send.
+      3. Click "Grant admin consent for <tenant>" (requires Global/Application
+         Administrator).
+      4. Generate a secret under Certificates & secrets > New client secret,
+         COPY THE VALUE IMMEDIATELY (it's never shown again).
+      5. Write the app's "Application (client) ID" into the $AppId parameter
+         below.
 
-    Mail.Send (application) izni varsayilan olarak tenant'taki HER mailbox
-    adina gonderim yapabilir hale getirir. Bu script, Exchange Online'da bir
-    "Application Access Policy" olusturarak bu uygulamayi SADECE
-    $SenderMailbox adresine kisitlar. Script'i calistirmadan once uygulamayi
-    ele geçiren biri tenant'taki herhangi bir kullanici adina e-posta
-    gonderebilir -- bu adim atlanamaz.
+    Mail.Send (application) permission grants send access to EVERY mailbox
+    in the tenant by default. This script creates an "Application Access
+    Policy" in Exchange Online that restricts this app to $SenderMailbox
+    only. Skipping this step means anyone who compromises the app can send
+    email as any user in the tenant -- this is not optional.
 
 .NOTES
-    - Bu makinede ExchangeOnlineManagement kurulu degilse, script onu
-      $ModulePath altina indirir (admin hakki gerektirmez).
-    - Connect-ExchangeOnline interaktif bir tarayici girisi acar; bu yuzden
-      script'i etkilesimli bir PowerShell oturumunda calistirmalisiniz
-      (bu depoyu yoneten ajan bunu sizin adiniza calistiramaz).
-    - Exchange Online'da Application Access Policy degisiklikleri
-      yayilmasi icin ~30 dakikaya kadar surebilir; hemen "Denied" gorurseniz
-      birkac dakika bekleyip tekrar Test-ApplicationAccessPolicy calistirin.
-    - "type initializer for 'Microsoft.Identity.Client.NativeInterop.API'
-      threw an exception" hatasi -DisableWAM ile de duzelmiyorsa, gercek
-      sebep genellikle WAM'in kendisi degil: MSAL'in native msalruntime.dll
-      dosyasi, modul yolunda ASCII-disi karakter oldugunda (orn. Turkce
-      "Ş", "İ", "Ğ") yuklenemiyor (bkz. AzureAD/microsoft-authentication-
-      library-for-dotnet#5430). OneDrive'a senkronize "Documents" altindaki
-      varsayilan modul yolu boyle bir karakter iceriyorsa (orn.
-      "OneDrive - Sirket Adı Ş.Ti.") kurulum orada calismaz. Bu script bu
-      yuzden ExchangeOnlineManagement'i varsayilan olarak $ModulePath'e
-      (tamamen ASCII, OneDrive disi) kurar/import eder -- $env:LOCALAPPDATA
-      genelde OneDrive tarafindan senkronize edilmez ve kullanici adiniz
-      ASCII oldugu surece bu path guvenlidir.
-    - ONEMLI: Eger daha once ayni PowerShell penceresinde Connect-ExchangeOnline
-      calistirip bu hatayi aldiysanız, bozuk native assembly o process'e
-      zaten yuklenmis olabilir ve .NET assembly'ler process icinde
-      bosaltilamaz -- bu script'i calistirmadan once PowerShell penceresini
-      kapatip YENI bir pencere acin.
+    - If ExchangeOnlineManagement isn't installed on this machine, the
+      script downloads it into $ModulePath (no admin rights required).
+    - Connect-ExchangeOnline opens an interactive browser sign-in, so you
+      must run this script in an interactive PowerShell session (the agent
+      managing this repo cannot run it on your behalf).
+    - Application Access Policy changes in Exchange Online can take up to
+      ~30 minutes to propagate; if you see "Denied" immediately, wait a few
+      minutes and re-run Test-ApplicationAccessPolicy.
+    - If "type initializer for 'Microsoft.Identity.Client.NativeInterop.API'
+      threw an exception" doesn't go away with -DisableWAM, the real cause
+      usually isn't WAM itself: MSAL's native msalruntime.dll fails to load
+      when the module path contains non-ASCII characters (e.g. accented
+      letters) (see AzureAD/microsoft-authentication-library-for-dotnet#5430).
+      If your default module path runs through a OneDrive-synced
+      "Documents" folder whose name contains such a character, installation
+      won't work there. That's why this script installs/imports
+      ExchangeOnlineManagement from $ModulePath by default (fully ASCII,
+      outside OneDrive) -- $env:LOCALAPPDATA generally isn't synced by
+      OneDrive, and this path is safe as long as your username is ASCII.
+    - IMPORTANT: if you already hit this error running Connect-ExchangeOnline
+      in the SAME PowerShell window, the broken native assembly may already
+      be loaded into that process, and .NET assemblies can't be unloaded
+      within a process -- CLOSE that window and open a NEW one before
+      running this script.
 #>
 
 param(
-    # Entra ID > App registrations > (uygulamaniz) > Overview sayfasindan
+    # From Entra ID > App registrations > (your app) > Overview:
     # "Application (client) ID"
     [Parameter(Mandatory = $true)]
     [string]$AppId,
 
-    # Proxy'nin gonderim yapmasina izin verilecek TEK mailbox
+    # The ONLY mailbox the proxy will be allowed to send as
     [string]$SenderMailbox = "smtp@crudfab.com",
 
-    # Application Access Policy'nin hedefledigi mail-enabled security group
+    # Mail-enabled security group targeted by the Application Access Policy
     [string]$GroupName = "Graph-Relay-Allowed-Senders",
 
-    # Exchange Online'a baglanacak admin hesabi (Exchange Administrator veya
-    # Global Administrator rolu gerekir)
+    # Admin account to connect to Exchange Online with (requires Exchange
+    # Administrator or Global Administrator role)
     [Parameter(Mandatory = $true)]
     [string]$AdminUpn,
 
-    # WAM (Web Account Manager) broker'i devre disi birakir. Genelde gerekmez
-    # (bkz. asagidaki $ModulePath notu) ama ek bir guvenlik onlemi olarak
-    # varsayilan olarak acik.
+    # Disables the WAM (Web Account Manager) broker. Usually not needed
+    # (see the $ModulePath note below) but left on by default as an extra
+    # safeguard.
     [switch]$DisableWAM = $true,
 
-    # ExchangeOnlineManagement'in kurulacagi/import edilecegi klasor. ASCII-
-    # disi karakter icermeyen ve OneDrive'a senkronize OLMAYAN bir yol olmali
-    # -- aksi halde MSAL'in native msalruntime.dll'i yukleyemedigi bilinen bir
-    # .NET/MSAL hatasina (AzureAD/microsoft-authentication-library-for-dotnet
-    # #5430) veya OneDrive'in "cloud-only" placeholder dosyalarina takilabilir.
+    # Folder where ExchangeOnlineManagement will be installed/imported
+    # from. Must not contain non-ASCII characters and must NOT be synced
+    # by OneDrive -- otherwise you may hit a known .NET/MSAL bug where the
+    # native msalruntime.dll fails to load
+    # (AzureAD/microsoft-authentication-library-for-dotnet#5430), or run
+    # into OneDrive's "cloud-only" placeholder files.
     [string]$ModulePath = (Join-Path $env:LOCALAPPDATA "smtp-oauth-proxy\PSModules")
 )
 
 $ErrorActionPreference = "Stop"
 
-Write-Host "1) ExchangeOnlineManagement modulu kontrol ediliyor (yol: $ModulePath)..." -ForegroundColor Cyan
+Write-Host "1) Checking for ExchangeOnlineManagement (path: $ModulePath)..." -ForegroundColor Cyan
 
 if ($ModulePath -match '[^\x00-\x7F]') {
-    Write-Warning "ModulePath ASCII-disi karakter iceriyor, bu script'in onlemeye calistigi sorunu tetikleyebilir: $ModulePath"
+    Write-Warning "ModulePath contains non-ASCII characters, which may trigger the exact issue this script tries to avoid: $ModulePath"
 }
 
 $alreadyLoaded = Get-Module -Name ExchangeOnlineManagement -ErrorAction SilentlyContinue
 if ($alreadyLoaded) {
-    Write-Warning "ExchangeOnlineManagement bu PowerShell oturumunda zaten yuklu ($($alreadyLoaded.ModuleBase)). .NET assembly'leri process icinde bosaltilamadigi icin farkli bir yoldan yeniden yuklenemez -- ayni hatayi tekrar alirsaniz bu PENCEREYI KAPATIP YENI bir PowerShell penceresi acin."
+    Write-Warning "ExchangeOnlineManagement is already loaded in this PowerShell session ($($alreadyLoaded.ModuleBase)). .NET assemblies can't be reloaded from a different path within a process -- if you hit the same error again, CLOSE THIS WINDOW and open a new PowerShell window."
 }
 
 New-Item -ItemType Directory -Force -Path $ModulePath | Out-Null
@@ -100,18 +98,18 @@ $installedManifest = Get-ChildItem -Path $ModulePath -Filter "ExchangeOnlineMana
     Sort-Object FullName -Descending | Select-Object -First 1
 
 if (-not $installedManifest) {
-    Write-Host "   Modul $ModulePath altinda bulunamadi, indiriliyor..." -ForegroundColor Yellow
+    Write-Host "   Module not found under $ModulePath, downloading..." -ForegroundColor Yellow
     Save-Module -Name ExchangeOnlineManagement -Path $ModulePath -Force
     $installedManifest = Get-ChildItem -Path $ModulePath -Filter "ExchangeOnlineManagement.psd1" -Recurse |
         Sort-Object FullName -Descending | Select-Object -First 1
 }
 else {
-    Write-Host "   Modul zaten $ModulePath altinda mevcut." -ForegroundColor Green
+    Write-Host "   Module already present under $ModulePath." -ForegroundColor Green
 }
 
 Import-Module $installedManifest.FullName -Force
 
-Write-Host "2) Exchange Online'a baglaniliyor ($AdminUpn) -- tarayicida oturum acmaniz istenecek..." -ForegroundColor Cyan
+Write-Host "2) Connecting to Exchange Online ($AdminUpn) -- a browser sign-in window will open..." -ForegroundColor Cyan
 if ($DisableWAM) {
     Connect-ExchangeOnline -UserPrincipalName $AdminUpn -DisableWAM
 }
@@ -120,54 +118,54 @@ else {
 }
 
 try {
-    Write-Host "3) $SenderMailbox mevcut mu kontrol ediliyor..." -ForegroundColor Cyan
+    Write-Host "3) Checking whether $SenderMailbox exists..." -ForegroundColor Cyan
     $mailbox = Get-Mailbox -Identity $SenderMailbox -ErrorAction SilentlyContinue
     if (-not $mailbox) {
-        Write-Warning "$SenderMailbox icin bir mailbox bulunamadi. Devam etmeden once Exchange admin center'da (veya M365 admin center) bu adres icin bir Shared Mailbox olusturun -- lisans gerektirmez."
+        Write-Warning "No mailbox found for $SenderMailbox. Before continuing, create a Shared Mailbox for this address in the Exchange admin center (or M365 admin center) -- no license required."
         return
     }
-    Write-Host "   Bulundu: $($mailbox.PrimarySmtpAddress) ($($mailbox.RecipientTypeDetails))" -ForegroundColor Green
+    Write-Host "   Found: $($mailbox.PrimarySmtpAddress) ($($mailbox.RecipientTypeDetails))" -ForegroundColor Green
 
-    Write-Host "4) Mail-enabled security group kontrol ediliyor/olusturuluyor: $GroupName..." -ForegroundColor Cyan
+    Write-Host "4) Checking/creating mail-enabled security group: $GroupName..." -ForegroundColor Cyan
     $group = Get-DistributionGroup -Identity $GroupName -ErrorAction SilentlyContinue
     if (-not $group) {
         $group = New-DistributionGroup -Name $GroupName -Type "Security" -Members $SenderMailbox
-        Write-Host "   Grup olusturuldu: $($group.PrimarySmtpAddress)" -ForegroundColor Green
+        Write-Host "   Group created: $($group.PrimarySmtpAddress)" -ForegroundColor Green
     }
     else {
-        Write-Host "   Grup zaten var: $($group.PrimarySmtpAddress)" -ForegroundColor Green
+        Write-Host "   Group already exists: $($group.PrimarySmtpAddress)" -ForegroundColor Green
         $members = Get-DistributionGroupMember -Identity $GroupName | Select-Object -ExpandProperty PrimarySmtpAddress
         if ($members -notcontains $mailbox.PrimarySmtpAddress) {
             Add-DistributionGroupMember -Identity $GroupName -Member $SenderMailbox
-            Write-Host "   $SenderMailbox gruba eklendi." -ForegroundColor Green
+            Write-Host "   $SenderMailbox added to the group." -ForegroundColor Green
         }
     }
 
-    Write-Host "5) Application Access Policy olusturuluyor/guncelleniyor..." -ForegroundColor Cyan
+    Write-Host "5) Creating/updating the Application Access Policy..." -ForegroundColor Cyan
     $existingPolicy = Get-ApplicationAccessPolicy | Where-Object { $_.AppId -eq $AppId }
     if ($existingPolicy) {
-        Write-Host "   $AppId icin zaten bir policy var, atlanildi. Elle kontrol edin: Get-ApplicationAccessPolicy" -ForegroundColor Yellow
+        Write-Host "   A policy already exists for $AppId, skipping. Check it manually: Get-ApplicationAccessPolicy" -ForegroundColor Yellow
     }
     else {
         New-ApplicationAccessPolicy `
             -AppId $AppId `
             -PolicyScopeGroupId $group.PrimarySmtpAddress `
             -AccessRight RestrictAccess `
-            -Description "smtp-oauth-proxy: sadece $SenderMailbox adina gonderime izin ver"
-        Write-Host "   Policy olusturuldu." -ForegroundColor Green
+            -Description "smtp-oauth-proxy: only allow sending as $SenderMailbox"
+        Write-Host "   Policy created." -ForegroundColor Green
     }
 
-    Write-Host "6) Dogrulama testleri calistiriliyor (yayilma gecikmesi nedeniyle ilk denemede 'Denied' gorurseniz birkac dakika sonra tekrar deneyin)..." -ForegroundColor Cyan
-    Write-Host "   -- Izin verilmesi beklenen ($SenderMailbox):" -ForegroundColor Cyan
+    Write-Host "6) Running verification checks (if you see 'Denied' on the first attempt due to propagation delay, try again in a few minutes)..." -ForegroundColor Cyan
+    Write-Host "   -- Expected to be granted ($SenderMailbox):" -ForegroundColor Cyan
     Test-ApplicationAccessPolicy -AppId $AppId -Identity $SenderMailbox
 
-    Write-Host "   -- Reddedilmesi beklenen (rastgele baska bir kullanici):" -ForegroundColor Cyan
+    Write-Host "   -- Expected to be denied (some other random user):" -ForegroundColor Cyan
     $otherMailbox = Get-Mailbox -ResultSize 5 | Where-Object { $_.PrimarySmtpAddress -ne $mailbox.PrimarySmtpAddress } | Select-Object -First 1
     if ($otherMailbox) {
         Test-ApplicationAccessPolicy -AppId $AppId -Identity $otherMailbox.PrimarySmtpAddress
     }
     else {
-        Write-Host "   Karsilastirma icin baska bir mailbox bulunamadi, bu adim atlandi." -ForegroundColor Yellow
+        Write-Host "   No other mailbox found to compare against, skipping this step." -ForegroundColor Yellow
     }
 }
 finally {
