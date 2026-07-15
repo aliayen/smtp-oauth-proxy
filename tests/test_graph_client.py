@@ -9,8 +9,8 @@ from smtp_oauth_proxy.graph_client import build_graph_message
 def test_simple_text_message():
     raw = (
         b"Subject: Test\r\n"
-        b"From: smtp@crudfab.com\r\n"
-        b"To: ali.ayen@crudfab.com\r\n"
+        b"From: smtp@example.com\r\n"
+        b"To: recipient@example.com\r\n"
         b"\r\n"
         b"Hello world\r\n"
     )
@@ -19,32 +19,32 @@ def test_simple_text_message():
     assert message["subject"] == "Test"
     assert message["body"]["contentType"] == "Text"
     assert message["body"]["content"].strip() == "Hello world"
-    assert message["toRecipients"] == [{"emailAddress": {"address": "ali.ayen@crudfab.com"}}]
+    assert message["toRecipients"] == [{"emailAddress": {"address": "recipient@example.com"}}]
     assert "attachments" not in message
 
 
 def test_multiple_recipients_and_cc():
     raw = (
         b"Subject: Multi\r\n"
-        b"To: a@crudfab.com, b@crudfab.com\r\n"
-        b"Cc: c@crudfab.com\r\n"
+        b"To: a@example.com, b@example.com\r\n"
+        b"Cc: c@example.com\r\n"
         b"\r\n"
         b"Body\r\n"
     )
     message = build_graph_message(raw)
 
     assert message["toRecipients"] == [
-        {"emailAddress": {"address": "a@crudfab.com"}},
-        {"emailAddress": {"address": "b@crudfab.com"}},
+        {"emailAddress": {"address": "a@example.com"}},
+        {"emailAddress": {"address": "b@example.com"}},
     ]
-    assert message["ccRecipients"] == [{"emailAddress": {"address": "c@crudfab.com"}}]
+    assert message["ccRecipients"] == [{"emailAddress": {"address": "c@example.com"}}]
     assert message["bccRecipients"] == []
 
 
 def test_html_body_preferred_over_plain():
     email = EmailMessage()
     email["Subject"] = "HTML"
-    email["To"] = "dest@crudfab.com"
+    email["To"] = "dest@example.com"
     email.set_content("plain fallback")
     email.add_alternative("<p>rich</p>", subtype="html")
 
@@ -57,7 +57,7 @@ def test_html_body_preferred_over_plain():
 def test_attachment_is_base64_encoded():
     email = EmailMessage()
     email["Subject"] = "With attachment"
-    email["To"] = "dest@crudfab.com"
+    email["To"] = "dest@example.com"
     email.set_content("body")
     email.add_attachment(b"file contents here", maintype="text", subtype="plain", filename="note.txt")
 
@@ -76,8 +76,8 @@ def test_from_header_is_ignored():
     # and must not leak into the Graph message body.
     raw = (
         b"Subject: Test\r\n"
-        b"From: someone-else@crudfab.com\r\n"
-        b"To: dest@crudfab.com\r\n"
+        b"From: someone-else@example.com\r\n"
+        b"To: dest@example.com\r\n"
         b"\r\n"
         b"Body\r\n"
     )

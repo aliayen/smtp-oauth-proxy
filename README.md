@@ -49,7 +49,7 @@ These steps happen in the Azure/Entra portal and Exchange Online
 PowerShell, done by a tenant admin -- they're not part of the proxy code.
 
 **Note:** this flow never needs the `GRAPH_SENDER_UPN` mailbox's (e.g.
-`smtp@crudfab.com`) own password. The proxy sends as that mailbox using
+`smtp@example.com`) own password. The proxy sends as that mailbox using
 the *app's identity* (client_id + client_secret) via Graph API; the
 mailbox's own password is never used anywhere.
 
@@ -67,12 +67,12 @@ mailbox's own password is never used anywhere.
 5. On the same page, click **"Grant admin consent for <tenant>"**
    (requires the Global Administrator or Application Administrator role).
    `Mail.Send` won't work without this.
-6. If `smtp@crudfab.com` doesn't already exist as a mailbox, create it in
+6. If `smtp@example.com` doesn't already exist as a mailbox, create it in
    the Exchange admin center as a **Shared Mailbox** (no license required).
 7. **Restrict it with an Application Access Policy (a required security
    step):** `Mail.Send` (application) grants send access to every mailbox
    in the tenant by default. `scripts/setup-application-access-policy.ps1`
-   restricts it to a single mailbox (`smtp@crudfab.com`). The script
+   restricts it to a single mailbox (`smtp@example.com`). The script
    downloads and imports the `ExchangeOnlineManagement` module from an
    ASCII-only, non-OneDrive path
    (`%LOCALAPPDATA%\smtp-oauth-proxy\PSModules`) -- if your default
@@ -88,8 +88,8 @@ mailbox's own password is never used anywhere.
    ```powershell
    .\scripts\setup-application-access-policy.ps1 `
        -AppId "<Application (client) ID from step 3>" `
-       -SenderMailbox "smtp@crudfab.com" `
-       -AdminUpn "admin@crudfab.com"
+       -SenderMailbox "smtp@example.com" `
+       -AdminUpn "admin@example.com"
    ```
 
    If you already hit the error above **in the same PowerShell window**,
@@ -99,7 +99,7 @@ mailbox's own password is never used anywhere.
    matter which path you load it from.
 
    At the end, the script should show both "Granted" for
-   `smtp@crudfab.com` and "Denied" for some other random user -- don't
+   `smtp@example.com` and "Denied" for some other random user -- don't
    consider this step done until both are verified. Policy changes can
    take up to ~30 minutes to propagate; if you see "Denied" right away,
    wait a few minutes and retry with `Test-ApplicationAccessPolicy`.
@@ -231,7 +231,7 @@ helm install smtp-relay charts/smtp-oauth-proxy \
   --set graph.tenantId=<Directory tenant ID> \
   --set graph.clientId=<Application client ID> \
   --set graph.clientSecret=<client secret> \
-  --set graph.senderUpn=smtp@crudfab.com \
+  --set graph.senderUpn=smtp@example.com \
   --set-json 'users.inline={"app1":"s3cret-pw"}'
 ```
 
@@ -242,7 +242,7 @@ Secrets, none of them stay in plaintext in the Helm release values):
 helm install smtp-relay charts/smtp-oauth-proxy \
   --set graph.tenantId=<Directory tenant ID> \
   --set graph.clientId=<Application client ID> \
-  --set graph.senderUpn=smtp@crudfab.com \
+  --set graph.senderUpn=smtp@example.com \
   --set graph.existingSecretName=<Secret containing GRAPH_CLIENT_SECRET> \
   --set users.existingSecretName=<Secret containing users.json> \
   --set tls.existingSecretName=<kubernetes.io/tls Secret, e.g. from cert-manager> \
@@ -267,7 +267,7 @@ This is a **prototype**, not yet production-ready. What's missing / next steps:
 - [x] Tests (for auth, the SMTP flow, MIME->Graph parsing, and users.yaml generation)
 - [x] End-to-end verification against a real Entra ID app registration --
       plaintext, HTML-body, and attachment messages were actually sent
-      and delivered against the crudfab.com tenant
+      and delivered against a real M365 tenant
 - [x] Trying the Docker image with a real `docker build`/`docker run` --
       built and ran the actual Alpine-based image, verified the full SMTP
       AUTH flow against it, and confirmed no perl/apt/dpkg and non-root

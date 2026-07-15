@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Restricts smtp-oauth-proxy's Entra ID app registration so it can send
-    as ONLY one M365 mailbox (default: smtp@crudfab.com).
+    as ONLY one M365 mailbox (default: smtp@example.com).
 
 .DESCRIPTION
     Before running this script:
@@ -56,7 +56,7 @@ param(
     [string]$AppId,
 
     # The ONLY mailbox the proxy will be allowed to send as
-    [string]$SenderMailbox = "smtp@crudfab.com",
+    [string]$SenderMailbox = "smtp@example.com",
 
     # Mail-enabled security group targeted by the Application Access Policy
     [string]$GroupName = "Graph-Relay-Allowed-Senders",
